@@ -15,4 +15,7 @@ scipy
 numpy
 arabic-reshaper
 python-bidi
-duckduckgo-search
+ddgs
+fastapi
+uvicorn
+python-multipart

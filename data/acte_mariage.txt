@@ -1,7 +1,10 @@
-Procédure : ACTE DE MARIAGE (AAdoul)
-## Pièces requises
-- Certificat administratif de fiançailles (Khotouba) délivré par l'arrondissement.
-- Extrait d'acte de naissance des deux futurs époux.
-- Certificat médical prénuptial.
-- Photocopie des CNIE.
-- Si l'un des conjoints est divorcé: copie de l'acte de divorce (Talaq).
+Procédure : ACTE DE MARIAGE
+الإجراء : عقد الزواج (عقد زواج، ملف الزواج)
+الكلمات الدارجة : بغيت نصاوب عقد الزواج، وثيقة الزواج، تسجيل الزواج، وثيقة عقد النكاح
+
+## Pièces requises / الوثائق المطلوبة
+- Extrait d'acte de naissance des deux époux. / نسخة عقد الازدياد ديال الزوج والزوجة
+- Copie de la CNIE des deux époux. / فوتوكوبي الكارت ناسي ديالهم جوج
+- Certificat de résidence. / شهادة السكنى
+- Autorisation de mariage si nécessaire. / إذن الزواج إيلا كان خاص
+- Timbre fiscal. / تنبر

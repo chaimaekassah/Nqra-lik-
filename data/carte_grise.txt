@@ -1,7 +1,10 @@
-Procédure : CARTE GRISE (Mutation / Changement de propriétaire)
-## Pièces requises
-- Demande sur imprimé spécial signée par le vendeur et l'acheteur (légalisée).
-- L'ancienne carte grise originale barrée.
-- Acte de vente légalisé.
-- Photocopie légalisée de la CNIE de l'acheteur.
-- Quittance de paiement des taxes (droits de mutation).
+Procédure : CARTE GRISE (Certificat d'Immatriculation)
+الإجراء : الرخصة الرمادية، البطاقة الرمادية (كارت غريز)
+الكلمات الدارجة : بغيت نصاوب كارت غريز، رخصة السيارة، تسجيل السيارة، وثيقة السيارة
+
+## Pièces requises / الوثائق المطلوبة
+- Formulaire de demande. / استمارة الطلب
+- Copie de la CNIE du propriétaire. / فوتوكوبي كارت ناسي
+- Attestation de visite technique. / شهادة الفحص التقني
+- Attestation d'assurance du véhicule. / وثيقة التأمين على السيارة
+- Quittance de paiement de la taxe. / إيصال أداء الضريبة

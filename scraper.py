@@ -1,33 +1,27 @@
 import os
-import requests
-from bs4 import BeautifulSoup
 import time
-import urllib3
-
-# Supprimer les avertissements de sécurité liés au SSL non vérifié
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # Dossier de sauvegarde
 DATA_DIR = "data"
 os.makedirs(DATA_DIR, exist_ok=True)
 
-# Exemples de procédures à scraper sur idarati.ma (les vrais liens changent souvent)
+# Conservé pour un export hors-ligne optionnel. L'agent interroge Idarati en direct via idarati.py.
 PROCEDURES = {
-    "cnie": "https://www.idarati.ma/procedures/cnie",
-    "passeport_biometrique": "https://www.idarati.ma/procedures/passeport",
-    "permis_conduire": "https://www.idarati.ma/procedures/permis",
-    "carte_grise": "https://www.idarati.ma/procedures/cartegrise",
-    "acte_naissance": "https://www.idarati.ma/procedures/naissance",
-    "acte_mariage": "https://www.idarati.ma/procedures/mariage",
-    "casier_judiciaire": "https://www.idarati.ma/procedures/casier",
-    "fiche_anthropometrique": "https://www.idarati.ma/procedures/fiche",
-    "certificat_residence": "https://www.idarati.ma/procedures/residence",
-    "legalisation_signature": "https://www.idarati.ma/procedures/legalisation",
-    "copie_conforme": "https://www.idarati.ma/procedures/copieconforme",
-    "certificat_vie": "https://www.idarati.ma/procedures/vie",
-    "certificat_celibat": "https://www.idarati.ma/procedures/celibat",
-    "registre_commerce": "https://www.idarati.ma/procedures/rc",
-    "amo_tadhamoun": "https://www.idarati.ma/procedures/amo"
+    "cnie": "البطاقة الوطنية للتعريف الإلكترونية",
+    "passeport_biometrique": "جواز السفر البيومتري",
+    "permis_conduire": "رخصة السياقة",
+    "carte_grise": "شهادة تسجيل المركبة",
+    "acte_naissance": "عقد الازدياد",
+    "acte_mariage": "عقد الزواج",
+    "casier_judiciaire": "السجل العدلي",
+    "fiche_anthropometrique": "البطاقة رقم 2",
+    "certificat_residence": "شهادة السكنى",
+    "legalisation_signature": "التصديق على الإمضاء",
+    "copie_conforme": "مطابقة النسخ للأصل",
+    "certificat_vie": "شهادة الحياة",
+    "certificat_celibat": "شهادة العزوبة",
+    "registre_commerce": "السجل التجاري",
+    "amo_tadhamoun": "التأمين الإجباري عن المرض",
 }
 
 # Textes de substitution enrichis pour couvrir tous les besoins des citoyens (Base de données RAG hors-ligne massive)
@@ -49,42 +43,17 @@ FALLBACK_TEXTS = {
     "amo_tadhamoun": "Procédure : AMO TADHAMOUN (Ancien RAMED)\n## Pièces requises\n- Inscription préalable au RNP (Registre National de la Population) pour obtenir l'IDCS.\n- Inscription au RSU (Registre Social Unifié) pour évaluer l'indice socio-économique.\n- Dépôt de la demande d'AMO Tadhamoun avec CNIE valide.\n- Se fait au niveau du bureau RSU de l'Annexe Administrative (Mokata3a)."
 }
 
-def clean_text(text):
-    return ' '.join(text.split())
+def scrape_procedure(name, search_title):
+    print(f"Scraping de {name} depuis Idarati ({search_title})...")
+    from idarati import fetch_live_context
 
-def scrape_procedure(name, url):
-    print(f"Scraping de {name} depuis {url}...")
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Accept-Language": "fr-FR,fr;q=0.9,ar;q=0.8",
-    }
-    
     final_text = ""
     try:
-        response = requests.get(url, headers=headers, verify=False, timeout=10)
-        response.raise_for_status()
-        
-        soup = BeautifulSoup(response.content, 'html.parser')
-        extracted_content = [f"Procédure : {name.replace('_', ' ').upper()}"]
-        
-        elements = soup.find_all(['h1', 'h2', 'h3', 'ul', 'p'])
-        for el in elements:
-            if el.name in ['h1', 'h2', 'h3']:
-                title = clean_text(el.get_text())
-                if title:
-                    extracted_content.append(f"\n## {title}")
-            elif el.name == 'ul':
-                for li in el.find_all('li', recursive=False):
-                    item = clean_text(li.get_text())
-                    if item:
-                        extracted_content.append(f"- {item}")
-            elif el.name == 'p':
-                paragraph = clean_text(el.get_text())
-                if paragraph:
-                    extracted_content.append(f"{paragraph}")
-        
-        final_text = "\n".join(extracted_content)
-        
+        live = fetch_live_context(search_title, name)
+        if live:
+            final_text = live["text"]
+        else:
+            raise RuntimeError("aucun résultat Idarati")
     except Exception as e:
         print(f"⚠️ Impossible de récupérer les données depuis le web ({e}). Utilisation du texte de secours.")
         final_text = FALLBACK_TEXTS.get(name, f"Aucune information pour {name}.")
@@ -101,7 +70,7 @@ def scrape_procedure(name, url):
 
 if __name__ == "__main__":
     print("Démarrage de l'extracteur Nqra lik...")
-    for proc_name, proc_url in PROCEDURES.items():
-        scrape_procedure(proc_name, proc_url)
+    for proc_name, search_title in PROCEDURES.items():
+        scrape_procedure(proc_name, search_title)
         time.sleep(1)
     print("Extraction terminée.")

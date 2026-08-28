@@ -1,7 +1,10 @@
 Procédure : CNIE (Carte Nationale d'Identité Électronique)
-## Pièces requises
-- Un extrait d'acte de naissance (version intégrale) récent de moins de 6 mois.
-- Un certificat de résidence récent (délivré par le Moqaddem/Police).
-- 4 photos d'identité récentes avec un fond gris, de face, sans lunettes noires.
-- L'ancienne carte nationale en cas de renouvellement.
-- Un timbre fiscal de 75 DHS.
+الإجراء : البطاقة الوطنية للتعريف الإلكترونية (كارت ناسي، بطاقة وطنية، كارت ديجيتال)
+الكلمات الدارجة : بغيت نصاوب كارت ناسي، تجديد بطاقة ناسيونال، كارت هوية جديدة، كارت وطني، بطاقة تعريف
+
+## Pièces requises / الوثائق المطلوبة
+- Un extrait d'acte de naissance (version intégrale) récent de moins de 6 mois. / نسخة كاملة من عقد الازدياد (أقل من 6 أشهر)
+- Un certificat de résidence récent (délivré par le Moqaddem/Police). / شهادة السكنى من المقدم أو بوليئس
+- 4 photos d'identité récentes avec un fond gris, de face, sans lunettes noires. / 4 تصاور حديثة خلفية رمادية
+- L'ancienne carte nationale en cas de renouvellement. / الكارت القديم إيلا كنتي كاتجدد
+- Un timbre fiscal de 75 DHS. / تنبر 75 درهم
