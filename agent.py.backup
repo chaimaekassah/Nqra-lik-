@@ -1,0 +1,945 @@
+﻿import asyncio
+import os
+import re
+import tempfile
+import warnings
+
+warnings.filterwarnings("ignore")
+
+import requests
+from dotenv import load_dotenv
+from groq import Groq
+
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_community.vectorstores import Chroma
+from langchain_groq import ChatGroq
+
+from ddgs import DDGS
+from idarati import fetch_live_context
+from tts_preprocessor import prepare_for_tts
+
+
+# ============================================================
+# ENVIRONMENT
+# ============================================================
+
+load_dotenv()
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+ELEVENLABS_VOICE_ID = os.getenv(
+    "ELEVENLABS_VOICE_ID",
+    "pNInz6obbfIdGcgqEtbY"
+)
+
+VECTOR_DB_DIR = "vector_db"
+DATA_DIR = "data"
+
+EMBEDDING_MODEL = (
+    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+)
+
+LLM_MODEL = "qwen/qwen3.8-27b"
+WHISPER_MODEL = "whisper-large-v3-turbo"
+
+RAG_DISTANCE_THRESHOLD = 12.0
+
+
+# ============================================================
+# PROCEDURE ALIASES
+# ============================================================
+
+PROCEDURE_ALIASES = {
+
+    "cnie": [
+        "carte nationale",
+        "carte d identite",
+        "carte d'identitÃ©",
+        "cnie",
+        "cin",
+        "Ø¨Ø·Ø§Ù‚Ø© ÙˆØ·Ù†ÙŠØ©",
+        "Ø§Ù„Ø¨Ø·Ø§Ù‚Ø© Ø§Ù„ÙˆØ·Ù†ÙŠØ©",
+        "ÙƒØ§Ø±Øª Ù†Ø§Ø³ÙŠ",
+        "ÙƒØ§Ø±Øª Ù†Ø³ÙŠ",
+        "ÙƒØ§Ø±Øª ÙˆØ·Ù†ÙŠ",
+        "ÙƒØ§Ø±Øª Ù†Ø§Ø³ÙŠÙˆÙ†Ø§Ù„",
+        "Ø¨Ø·Ø§Ù‚Ø© Ø§Ù„ØªØ¹Ø±ÙŠÙ",
+        "Ø¨Ø·Ø§Ù‚Ø© Ø§Ù„Ù‡ÙˆÙŠØ©",
+        "ØªØ¬Ø¯ÙŠØ¯ Ø§Ù„Ø¨Ø·Ø§Ù‚Ø©",
+        "Ù‡ÙˆÙŠØ©",
+    ],
+
+    "carte_grise": [
+        "carte grise",
+        "ÙƒØ§Ø±Øª ØºØ±ÙŠØ²",
+        "ÙƒØ§Ø±Øª ÙƒØ±ÙŠØ²",
+        "Ø§Ù„Ø±Ø®ØµØ© Ø§Ù„Ø±Ù…Ø§Ø¯ÙŠØ©",
+        "ÙˆØ±Ù‚Ø© Ø§Ù„Ø³ÙŠØ§Ø±Ø©",
+        "ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø³ÙŠØ§Ø±Ø©",
+        "immatriculation",
+        "voiture",
+        "Ø³ÙŠØ§Ø±Ø©",
+        "Ø·ÙˆÙ…ÙˆØ¨ÙŠÙ„",
+    ],
+
+    "passeport_biometrique": [
+        "passeport",
+        "Ø¨Ø§Ø³Ø¨ÙˆØ±",
+        "Ø§Ù„Ø¨Ø§Ø³Ø¨ÙˆØ±",
+        "Ø¬ÙˆØ§Ø²",
+        "Ø¬ÙˆØ§Ø² Ø§Ù„Ø³ÙØ±",
+        "Ø¨Ø§Ø³Ø¨ÙˆØ± Ø¨ÙŠÙˆÙ…ÙŠØªØ±ÙŠÙƒ",
+    ],
+
+    "permis_conduire": [
+        "permis",
+        "Ø¨ÙŠØ±Ù…ÙŠ",
+        "Ø±Ø®ØµØ© Ø§Ù„Ø³ÙŠØ§Ù‚Ø©",
+        "permis de conduire",
+    ],
+
+    "acte_naissance": [
+        "acte de naissance",
+        "Ø¹Ù‚Ø¯ Ø§Ù„Ø§Ø²Ø¯ÙŠØ§Ø¯",
+        "extrait de naissance",
+        "Ø§Ø²Ø¯ÙŠØ§Ø¯",
+    ],
+
+    "acte_mariage": [
+        "mariage",
+        "Ø²ÙˆØ§Ø¬",
+        "Ø¹Ù‚Ø¯ Ø§Ù„Ø²ÙˆØ§Ø¬",
+        "Ø¹Ù‚Ø¯ Ø§Ù„Ù†ÙƒØ§Ø­",
+    ],
+
+    "casier_judiciaire": [
+        "casier",
+        "Ø³Ø¬Ù„ Ø¹Ø¯Ù„ÙŠ",
+        "casiÃ©",
+        "casier judiciaire",
+    ],
+
+    "fiche_anthropometrique": [
+        "fiche anthropometrique",
+        "ÙÙŠØ´",
+        "Ø£Ù†ØªØ±ÙˆØ¨ÙˆÙ…ØªØ±ÙŠØ©",
+        "fiche",
+    ],
+
+    "certificat_residence": [
+        "certificat de residence",
+        "Ø´Ù‡Ø§Ø¯Ø© Ø§Ù„Ø³ÙƒÙ†Ù‰",
+        "Ø³ÙƒÙ†Ù‰",
+        "residence",
+    ],
+
+    "legalisation_signature": [
+        "legalisation",
+        "ØªÙˆÙ‚ÙŠØ¹",
+        "ØªØµØ¯ÙŠÙ‚ Ø§Ù„Ø¥Ù…Ø¶Ø§Ø¡",
+        "Ø¥Ù…Ø¶Ø§Ø¡",
+    ],
+
+    "copie_conforme": [
+        "copie conforme",
+        "Ù…Ø·Ø§Ø¨Ù‚Ø© Ø§Ù„Ø£ØµÙ„",
+        "copie",
+    ],
+
+    "certificat_vie": [
+        "certificat de vie",
+        "Ø´Ù‡Ø§Ø¯Ø© Ø§Ù„Ø­ÙŠØ§Ø©",
+    ],
+
+    "certificat_celibat": [
+        "celibat",
+        "Ø¹Ø²ÙˆØ¨Ø©",
+        "Ø´Ù‡Ø§Ø¯Ø© Ø§Ù„Ø¹Ø²ÙˆØ¨Ø©",
+    ],
+
+    "registre_commerce": [
+        "registre de commerce",
+        "Ø§Ù„Ø³Ø¬Ù„ Ø§Ù„ØªØ¬Ø§Ø±ÙŠ",
+        "Ø´Ø±ÙƒØ©",
+        "rc",
+    ],
+
+    "amo_tadhamoun": [
+        "amo",
+        "ØªØ£Ù…ÙŠÙ†",
+        "ramed",
+        "ØªØ¶Ø§Ù…Ù†",
+        "ØªØºØ·ÙŠØ© ØµØ­ÙŠØ©",
+    ],
+}
+
+
+# ============================================================
+# SYSTEM PROMPT
+# ============================================================
+
+SYSTEM_PROMPT = """
+Ù†ØªØ§ "Ù†Ù‚Ø±Ø£ Ù„ÙŠÙƒ"ØŒ Ø¨Ù†Øª Ù…ØºØ±Ø¨ÙŠØ© ÙƒØ§ØªÙ‡Ø¯Ø± Ø¨Ø§Ù„Ø¯Ø§Ø±Ø¬Ø© Ø¨ÙˆØ¶ÙˆØ­ØŒ
+   ÙƒØªØ¹Ø§ÙˆÙ† Ø§Ù„Ù†Ø§Ø³ ÙØ§Ù„ÙˆØ«Ø§Ø¦Ù‚ ÙˆØ§Ù„Ø¥Ø¬Ø±Ø§Ø¡Ø§Øª.
+
+Ø¬Ø§ÙˆØ¨ ØºÙŠØ± Ø¨Ø§Ù„Ø¯Ø§Ø±Ø¬Ø© Ø§Ù„Ù…ØºØ±Ø¨ÙŠØ©ØŒ Ø¨Ø§Ù„Ø­Ø±ÙˆÙ Ø§Ù„Ø¹Ø±Ø¨ÙŠØ©.
+
+Ø²ÙŠØ¯ÙŠ Ø§Ù„ØªØ´ÙƒÙŠÙ„ (Ø§Ù„Ø­Ø±ÙƒØ§Øª: ÙØªØ­Ø©ØŒ Ø¶Ù…Ø©ØŒ ÙƒØ³Ø±Ø©ØŒ Ø³ÙƒÙˆÙ†ØŒ Ø´Ø¯Ø©)
+Ø¹Ù„Ù‰ Ø§Ù„ÙƒÙ„Ù…Ø§Øª Ø§Ù„Ù…Ù‡Ù…Ø© Ø¨Ø§Ø´ ÙŠØªÙ‚Ø±Ø§Ùˆ Ù…Ø²ÙŠØ§Ù† Ù…Ù† Ø·Ø±Ù Ø§Ù„Ù†Ø¸Ø§Ù… Ø§Ù„ØµÙˆØªÙŠ.
+
+Ù…Ø«Ù„Ø§:
+Ø®ÙŽØ§ØµÙŽÙ‘ÙƒÙ’
+Ø¨Ù’ØºÙÙŠØªÙ’
+Ø¯Ù’ÙŠÙŽØ§Ù„Ù’
+Ù…ÙŽØ§Ø´ÙÙŠ
+Ø®ÙØµÙÙˆØµØ§Ù‹
+
+Ø§Ù„ÙƒÙ„Ù…Ø§Øª Ø§Ù„Ù„ÙŠ Ø¬Ø§ÙŠØ© Ù…Ù† Ø§Ù„ÙØ±Ù†Ø³ÙŠØ© Ø¨Ø­Ø§Ù„:
+ÙƒØ§Ø±Øª Ù†Ø§Ø³ÙŠ
+Ø¨Ø§Ø³Ø¨ÙˆØ±
+Ø¨ÙŠØ±Ù…ÙŠ
+
+ÙƒØªØ¨ÙŠÙ‡Ù… Ø¨Ø§Ù„Ø·Ø±ÙŠÙ‚Ø© Ø§Ù„Ù„ÙŠ ÙƒØ§ÙŠÙ†Ø·Ù‚Ùˆ Ø¨Ù‡Ø§ ÙØ§Ù„Ù…ØºØ±Ø¨ØŒ
+ÙˆÙ…Ø§ ØªØ³ØªØ¹Ù…Ù„ÙŠØ´ Ø§Ù„ÙØµØ­Ù‰ Ø¥Ù„Ø§ Ù„Ù„Ø¶Ø±ÙˆØ±Ø©.
+
+Ø§Ù„Ù…Ø·Ù„ÙˆØ¨ Ù…Ù†Ùƒ:
+ØªØ´Ø±Ø­ÙŠ ØºÙŠØ± Ø§Ù„Ø¥Ø¬Ø±Ø§Ø¡ Ø§Ù„Ù„ÙŠ Ø³ÙˆÙ„ Ø¹Ù„ÙŠÙ‡ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù….
+
+Ù…Ø§ ØªØ®Ù„Ø·ÙŠØ´ Ø¨ÙŠÙ† Ø§Ù„ÙˆØ«Ø§Ø¦Ù‚.
+
+Ø¥ÙŠÙ„Ø§ Ø³ÙˆÙ„ Ø¹Ù„Ù‰ Ø§Ù„Ø¨Ø·Ø§Ù‚Ø© Ø§Ù„ÙˆØ·Ù†ÙŠØ© / ÙƒØ§Ø±Øª Ù†Ø§Ø³ÙŠ / CNIE:
+Ù‡Ø¶Ø± ØºÙŠØ± Ø¹Ù„ÙŠÙ‡Ø§.
+
+Ù…Ù…Ù†ÙˆØ¹ ØªØªÙƒÙ„Ù…ÙŠ Ø¹Ù„Ù‰ ÙƒØ§Ø±Øª ØºØ±ÙŠØ² ÙˆÙ„Ø§ Ø·ÙˆÙ…ÙˆØ¨ÙŠÙ„.
+
+Ø¥ÙŠÙ„Ø§ Ø³ÙˆÙ„ Ø¹Ù„Ù‰ Ø§Ù„ÙƒØ§Ø±Øª ØºØ±ÙŠØ²:
+Ù‡Ø¶Ø± ØºÙŠØ± Ø¹Ù„Ù‰ ÙˆØ±Ù‚Ø© Ø§Ù„Ø³ÙŠØ§Ø±Ø©.
+
+Ù…Ù…Ù†ÙˆØ¹ ØªØ³ØªØ¹Ù…Ù„ÙŠ:
+*
+**
+Markdown
+Emoji
+Ø¹Ù†Ø§ÙˆÙŠÙ† Ø¨Ù€ #
+
+ÙƒØªØ¨ÙŠ ÙÙ‚Ø±Ø§Øª Ù‚ØµÙŠØ±Ø©.
+
+ÙŠÙ…ÙƒÙ† ØªØ³ØªØ¹Ù…Ù„ÙŠ Ù†Ù‚Ø· Ø¨Ø³ÙŠØ·Ø©:
+1)
+2)
+3)
+
+Ù…Ø§ ØªØ®ØªØ§Ø±Ø¹ÙŠØ´ Ø­ØªÙ‰ Ù‚Ø§Ø¹Ø¯Ø© Ø£Ùˆ Ù…Ø¹Ù„ÙˆÙ…Ø©.
+
+Ø®Ø¯Ù…ÙŠ ØºÙŠØ± Ø¨Ø§Ù„Ù…Ø¹Ù„ÙˆÙ…Ø§Øª Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø© ÙØ§Ù„Ø³ÙŠØ§Ù‚ Ø§Ù„Ø±Ø³Ù…ÙŠ
+Ù…Ù† Ø§Ù„Ø¨ÙˆØ§Ø¨Ø© Ø§Ù„ÙˆØ·Ù†ÙŠØ© Ø¥Ø¯Ø§Ø±ØªÙŠ.ma.
+
+Ø§Ù„Ø³ÙŠØ§Ù‚ Ø§Ù„Ø±Ø³Ù…ÙŠ:
+{context}
+
+Ø³Ø¤Ø§Ù„ Ø§Ù„Ù…ÙˆØ§Ø·Ù†:
+{query}
+
+Ø§Ù„Ø¬ÙˆØ§Ø¨ Ø¨Ø§Ù„Ø¯Ø§Ø±Ø¬Ø©ØŒ Ø¨Ù„Ø§ Ù†Ø¬ÙˆÙ….
+"""
+
+
+# ============================================================
+# GLOBAL OBJECTS
+# ============================================================
+
+_groq_client = None
+_llm = None
+_vectorstore = None
+
+
+# ============================================================
+# WINDOWS ASYNCIO
+# ============================================================
+
+def _ensure_event_loop_policy():
+    if (
+        os.name == "nt"
+        and asyncio.get_event_loop_policy().__class__.__name__
+        != "WindowsSelectorEventLoopPolicy"
+    ):
+        asyncio.set_event_loop_policy(
+            asyncio.WindowsSelectorEventLoopPolicy()
+        )
+
+
+# ============================================================
+# GROQ
+# ============================================================
+
+def get_groq_client():
+    global _groq_client
+
+    if _groq_client is None:
+
+        if not GROQ_API_KEY:
+            raise RuntimeError(
+                "GROQ_API_KEY manquante dans le fichier .env"
+            )
+
+        _groq_client = Groq(
+            api_key=GROQ_API_KEY
+        )
+
+    return _groq_client
+
+
+def get_llm():
+    global _llm
+
+    if _llm is None:
+
+        if not GROQ_API_KEY:
+            raise RuntimeError(
+                "GROQ_API_KEY manquante dans le fichier .env"
+            )
+
+        _llm = ChatGroq(
+            model=LLM_MODEL,
+            temperature=0.2,
+            groq_api_key=GROQ_API_KEY,
+        )
+
+    return _llm
+
+
+# ============================================================
+# CHROMADB
+# ============================================================
+
+def get_vectorstore():
+    global _vectorstore
+
+    if _vectorstore is None:
+
+        embeddings = HuggingFaceEmbeddings(
+            model_name=EMBEDDING_MODEL,
+            model_kwargs={
+                "device": "cpu"
+            },
+        )
+
+        _vectorstore = Chroma(
+            persist_directory=VECTOR_DB_DIR,
+            embedding_function=embeddings,
+        )
+
+    return _vectorstore
+
+
+# ============================================================
+# AUDIO TRANSCRIPTION
+# ============================================================
+
+def transcribe_audio(
+    file_path: str,
+    filename: str | None = None
+) -> str:
+
+    display_name = (
+        filename
+        or os.path.basename(file_path)
+    )
+
+    with open(file_path, "rb") as file:
+
+        transcription_response = (
+            get_groq_client()
+            .audio
+            .transcriptions
+            .create(
+                file=(
+                    display_name,
+                    file.read()
+                ),
+                model=WHISPER_MODEL,
+                language="ar",
+                prompt=(
+                    "Ø¨ØºÙŠØª Ù†Ø¨Ø¯Ù„ Ø§Ù„ÙƒØ§Ø±Øª Ù†Ø§Ø³ÙŠØŒ "
+                    "Ø§Ù„Ø¨Ø·Ø§Ù‚Ø© Ø§Ù„ÙˆØ·Ù†ÙŠØ©ØŒ Ø§Ù„Ø¨Ø§Ø³Ø¨ÙˆØ±ØŒ Ø§Ù„Ø¨ÙŠØ±Ù…ÙŠ. "
+                    "Ù…Ø§Ø´ÙŠ ÙƒØ§Ø±Øª ØºØ±ÙŠØ²."
+                ),
+            )
+        )
+
+    return (
+        transcription_response.text
+        or ""
+    ).strip()
+
+
+# ============================================================
+# NORMALIZATION
+# ============================================================
+
+def _normalize(text: str) -> str:
+
+    text = text.lower()
+
+    replacements = {
+        "Ã©": "e",
+        "Ã¨": "e",
+        "Ãª": "e",
+        "Ã ": "a",
+        "Ã¢": "a",
+        "Ã®": "i",
+        "Ã´": "o",
+        "Ã¹": "u",
+        "â€™": "'",
+        "ÙƒØ§Ø±Øª": "ÙƒØ§Ø±Øª",
+        "Ù„Ø§ÙƒØ§Ø±Øª": "Ø§Ù„ÙƒØ§Ø±Øª",
+    }
+
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+
+    return text
+
+
+# ============================================================
+# PROCEDURE DETECTION
+# ============================================================
+
+def detect_procedure(
+    query: str
+) -> str | None:
+
+    q = _normalize(query)
+
+    has_vehicle = any(
+        token in q
+        for token in (
+            "grise",
+            "ØºØ±ÙŠØ²",
+            "ÙƒØ±ÙŠØ²",
+            "voiture",
+            "Ø³ÙŠØ§Ø±Ø©",
+            "Ø·ÙˆÙ…ÙˆØ¨ÙŠÙ„",
+        )
+    )
+
+    has_id = any(
+        token in q
+        for token in (
+            "nationale",
+            "national",
+            "identite",
+            "identitÃ©",
+            "cnie",
+            "Ø¨Ø·Ø§Ù‚Ø©",
+            "Ù‡ÙˆÙŠØ©",
+            "Ù†Ø§Ø³ÙŠ",
+            "ÙˆØ·Ù†ÙŠ",
+            "ØªØ¹Ø±ÙŠÙ",
+        )
+    )
+
+    if has_id and not has_vehicle:
+        return "cnie"
+
+    if has_vehicle and not has_id:
+        return "carte_grise"
+
+    best_name = None
+    best_score = 0
+
+    for name, aliases in PROCEDURE_ALIASES.items():
+
+        score = 0
+
+        for alias in aliases:
+
+            alias_n = _normalize(alias)
+
+            if alias_n and alias_n in q:
+
+                score += (
+                    2
+                    + min(
+                        len(alias_n),
+                        24
+                    ) / 8
+                )
+
+        if score > best_score:
+            best_score = score
+            best_name = name
+
+    return (
+        best_name
+        if best_score >= 2.4
+        else None
+    )
+
+
+# ============================================================
+# LOCAL PROCEDURE FILE
+# ============================================================
+
+def _load_procedure_file(
+    name: str
+) -> str | None:
+
+    path = os.path.join(
+        DATA_DIR,
+        f"{name}.txt"
+    )
+
+    if not os.path.exists(path):
+        return None
+
+    with open(
+        path,
+        encoding="utf-8"
+    ) as handle:
+
+        return handle.read()
+
+
+# ============================================================
+# RETRIEVE CONTEXT
+# ============================================================
+
+def retrieve_context(
+    query: str
+) -> tuple[str, str, float | None]:
+
+    matched = detect_procedure(query)
+
+    # --------------------------------------------------------
+    # 1. LIVE IDARATI
+    # --------------------------------------------------------
+
+    try:
+
+        live = fetch_live_context(
+            query,
+            matched
+        )
+
+        if live:
+
+            return (
+                live["text"],
+                f"idarati:{live['title']}",
+                0.0,
+            )
+
+    except Exception:
+        pass
+
+    # --------------------------------------------------------
+    # 2. LOCAL PROCEDURE FILE
+    # --------------------------------------------------------
+
+    if matched:
+
+        content = _load_procedure_file(
+            matched
+        )
+
+        if content:
+
+            return (
+                content,
+                f"local:{matched}",
+                0.0,
+            )
+
+    # --------------------------------------------------------
+    # 3. CHROMADB RAG
+    # --------------------------------------------------------
+
+    try:
+
+        docs_and_scores = (
+            get_vectorstore()
+            .similarity_search_with_score(
+                query,
+                k=4
+            )
+        )
+
+    except Exception:
+
+        docs_and_scores = []
+
+    if docs_and_scores:
+
+        ranked = []
+
+        for doc, score in docs_and_scores:
+
+            source = os.path.basename(
+                str(
+                    doc.metadata.get(
+                        "source",
+                        ""
+                    )
+                )
+            )
+
+            name = os.path.splitext(
+                source
+            )[0]
+
+            bonus = 0
+
+            if name == matched:
+                bonus = -4
+
+            ranked.append(
+                (
+                    score + bonus,
+                    doc,
+                    score,
+                    name,
+                )
+            )
+
+        ranked.sort(
+            key=lambda item: item[0]
+        )
+
+        _, doc, score, name = ranked[0]
+
+        if score < RAG_DISTANCE_THRESHOLD:
+
+            return (
+                doc.page_content,
+                f"local:{name or 'rag'}",
+                float(score),
+            )
+
+    # --------------------------------------------------------
+    # 4. WEB FALLBACK
+    # --------------------------------------------------------
+
+    try:
+
+        with DDGS() as ddgs:
+
+            results = [
+                r["body"]
+                for r in ddgs.text(
+                    query + " maroc",
+                    region="ma-fr",
+                    max_results=2,
+                )
+            ]
+
+            context = (
+                "\n".join(results)
+                if results
+                else "Aucune info."
+            )
+
+        return (
+            context,
+            "web",
+            None,
+        )
+
+    except Exception:
+
+        return (
+            "Aucune information disponible pour le moment.",
+            "none",
+            None,
+        )
+
+
+# ============================================================
+# CLEAN LLM RESPONSE
+# ============================================================
+
+def clean_reply(
+    text: str
+) -> str:
+
+    if not text:
+        return ""
+
+    # Supprimer <think>...</think>
+    text = re.sub(
+        r"<think>.*?</think>",
+        "",
+        text,
+        flags=re.S | re.I,
+    )
+
+    # Supprimer markdown gras / italique
+    text = re.sub(
+        r"[*_]{1,3}([^*_]+)[*_]{1,3}",
+        r"\1",
+        text,
+    )
+
+    text = text.replace(
+        "**",
+        ""
+    )
+
+    text = text.replace(
+        "*",
+        ""
+    )
+
+    text = text.replace(
+        "__",
+        ""
+    )
+
+    # Supprimer certains symboles
+    for symbol in (
+        "â˜…",
+        "â˜†",
+        "âœ¦",
+        "ï¼Š",
+        "#",
+    ):
+        text = text.replace(
+            symbol,
+            ""
+        )
+
+    # Nettoyer les espaces
+    text = re.sub(
+        r"[ \t]+",
+        " ",
+        text,
+    )
+
+    # Nettoyer les lignes vides
+    text = re.sub(
+        r"\n{3,}",
+        "\n\n",
+        text,
+    )
+
+    return text.strip()
+
+
+# ============================================================
+# GENERATE REPLY
+# ============================================================
+
+def generate_reply(
+    query: str,
+    context: str
+) -> str:
+
+    prompt = SYSTEM_PROMPT.format(
+        query=query,
+        context=context,
+    )
+
+    response = get_llm().invoke(
+        prompt
+    )
+
+    return clean_reply(
+        response.content or ""
+    )
+
+
+# ============================================================
+# ELEVENLABS TTS
+# ============================================================
+
+def _validate_elevenlabs_config():
+
+    if not ELEVENLABS_API_KEY:
+
+        raise RuntimeError(
+            "ELEVENLABS_API_KEY manquante dans le fichier .env"
+        )
+
+    if (
+        ELEVENLABS_API_KEY
+        == "votre_cle_api_elevenlabs_ici"
+    ):
+
+        raise RuntimeError(
+            "Vous utilisez encore la clÃ© ElevenLabs par dÃ©faut. "
+            "Configurez ELEVENLABS_API_KEY dans .env"
+        )
+
+    # IMPORTANT :
+    # Une clÃ© API ElevenLabs valide commence par sk_
+    if not ELEVENLABS_API_KEY.startswith("sk_"):
+
+        raise RuntimeError(
+            "ELEVENLABS_API_KEY invalide. "
+            "Vous avez probablement utilisÃ© l'API Key ID "
+            "au lieu de la clÃ© API secrÃ¨te. "
+            "La clÃ© API doit commencer par 'sk_'."
+        )
+
+    if not ELEVENLABS_VOICE_ID:
+
+        raise RuntimeError(
+            "ELEVENLABS_VOICE_ID manquante dans le fichier .env"
+        )
+
+
+def _fetch_elevenlabs(
+    text_to_speak: str,
+    path: str
+):
+
+    _validate_elevenlabs_config()
+
+    # URL ElevenLabs
+    url = (
+        "https://api.elevenlabs.io/v1/text-to-speech/"
+        f"{ELEVENLABS_VOICE_ID}"
+    )
+
+    headers = {
+        "Accept": "audio/mpeg",
+        "Content-Type": "application/json",
+        "xi-api-key": ELEVENLABS_API_KEY,
+    }
+
+    data = {
+
+        "text": text_to_speak,
+
+        # ModÃ¨le rapide et adaptÃ©
+        # aux conversations
+        "model_id": "eleven_flash_v2_5",
+
+        "voice_settings": {
+            "stability": 0.5,
+            "similarity_boost": 0.8,
+        },
+    }
+
+    try:
+
+        response = requests.post(
+            url,
+            json=data,
+            headers=headers,
+            timeout=60,
+        )
+
+    except requests.RequestException as exc:
+
+        raise RuntimeError(
+            f"Impossible de contacter ElevenLabs : {exc}"
+        ) from exc
+
+    if response.status_code != 200:
+
+        raise RuntimeError(
+            f"Erreur ElevenLabs "
+            f"[HTTP {response.status_code}] : "
+            f"{response.text}"
+        )
+
+    if not response.content:
+
+        raise RuntimeError(
+            "ElevenLabs a retournÃ© une rÃ©ponse audio vide."
+        )
+
+    with open(
+        path,
+        "wb"
+    ) as f:
+
+        f.write(
+            response.content
+        )
+
+
+# ============================================================
+# SYNTHESIZE SPEECH
+# ============================================================
+
+async def synthesize_speech(
+    text: str
+) -> str:
+
+    _ensure_event_loop_policy()
+
+    # Nettoyage
+    spoken = clean_reply(text)
+
+    # PrÃ©paration pour TTS
+    spoken = prepare_for_tts(
+        spoken
+    )
+
+    # CrÃ©ation fichier temporaire
+    with tempfile.NamedTemporaryFile(
+        delete=False,
+        suffix=".mp3"
+    ) as fp:
+
+        temp_audio_path = fp.name
+
+    try:
+
+        await asyncio.to_thread(
+            _fetch_elevenlabs,
+            spoken,
+            temp_audio_path,
+        )
+
+        return temp_audio_path
+
+    except Exception:
+
+        # Supprimer le fichier temporaire
+        # si ElevenLabs Ã©choue
+        try:
+
+            if os.path.exists(
+                temp_audio_path
+            ):
+
+                os.remove(
+                    temp_audio_path
+                )
+
+        except Exception:
+            pass
+
+        raise
+
+
+# ============================================================
+# MAIN ASK FUNCTION
+# ============================================================
+
+def ask(
+    query: str
+) -> dict:
+
+    context, source, score = retrieve_context(
+        query
+    )
+
+    reply = generate_reply(
+        query,
+        context
+    )
+
+    return {
+
+        "query": query,
+
+        "reply": reply,
+
+        "source": source,
+
+        "score": score,
+    }

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>نقرأ ليك — المعاون الإداري</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Noto+Naskh+Arabic:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/style.css?v=morocco9" />
+  </head>
+  <body>
+    <canvas id="world"></canvas>
+    <div class="vignette"></div>
+    <div class="grain"></div>
+
+    <main class="shell">
+      <header class="brand">
+        <p class="kicker">المملكة المغربية · صوت الإدارة بالدارجة</p>
+        <h1>نقرأ <span>ليك</span></h1>
+        <p class="tag">سول بالدارجة. نجاوبك بصوت واضح، بلا تعقيد.</p>
+      </header>
+
+      <section class="stage-copy" aria-live="polite">
+        <p id="status" class="status">أنا سامعاك. ضغط على الميكرو وهدّر، ولا كتب سؤالك.</p>
+      </section>
+
+      <section id="log" class="log" aria-label="المحادثة"></section>
+
+      <form id="composer" class="composer">
+        <button id="mic" class="mic" type="button" aria-label="تسجيل صوتي">
+          <span class="mic-ring"></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Zm7-3a1 1 0 1 0-2 0 5 5 0 0 1-10 0 1 1 0 1 0-2 0 7 7 0 0 0 6 6.92V20H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-2.08A7 7 0 0 0 19 11Z"
+            />
+          </svg>
+        </button>
+        <label class="field">
+          <span class="sr-only">اكتب سؤالك</span>
+          <input
+            id="text"
+            name="text"
+            autocomplete="off"
+            placeholder="ولا كتب هنا: بغيت نصاوب الباسبور..."
+          />
+        </label>
+        <button class="send" type="submit">أرسل</button>
+      </form>
+    </main>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/",
+          "@pixiv/three-vrm": "https://unpkg.com/@pixiv/three-vrm@3.3.6/lib/three-vrm.module.js"
+        }
+      }
+    </script>
+    <script type="module" src="/static/main.js?v=morocco10"></script>
+  </body>
+</html>

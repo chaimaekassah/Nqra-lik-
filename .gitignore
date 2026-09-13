@@ -1,0 +1,44 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment / secrets
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Audio generated locally
+*.wav
+*.mp3
+
+# Local databases / caches
+chroma_db/
+vector_db/
+
+# Python cache
+.pytest_cache/
+
+# Large ML models
+models/*.pt
+models/*.bin
+
+# Generated files
+outputs/
+tmp/
+temp/
+.env
+vector_db/
+.venv/
+__pycache__/
+# Large ML models
+models/*.pt
+models/*.bin
+# Large ML models
+models/*.pt
+models/*.bin
+models/xtts_darija/model.pth
+models/*.pth
