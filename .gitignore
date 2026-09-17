@@ -40,5 +40,5 @@ models/*.bin
 # Large ML models
 models/*.pt
 models/*.bin
-models/xtts_darija/model.pth
-models/*.pth
+# Dataset inspection / temporary files
+models/xtts_darija/dataset/_xlsx_inspect/

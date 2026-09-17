@@ -51,13 +51,18 @@ WHISPER_MODEL = "whisper-large-v3-turbo"
 RAG_DISTANCE_THRESHOLD = 12.0
 
 TTS_BACKEND = os.getenv("TTS_BACKEND", "xtts")
+# Valeurs possibles :
+#   "xtts"      → modèle local fine-tuné (models/xtts_darija/model.pth)
+#   "zeroshot"  → XTTS v2 officiel Coqui téléchargé automatiquement (voice cloning)
+#   "elevenlabs"→ API ElevenLabs
+#   "gtts"      → Google TTS (fallback simple, pas de voix personnalisée)
 
 # Chemin absolu vers le dossier du modèle — fonctionne quel que soit le cwd
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 XTTS_MODEL_DIR = os.path.join(_BASE_DIR, "models", "xtts_darija")
 XTTS_SPEAKER_WAV = os.path.join(XTTS_MODEL_DIR, "speaker_reference.wav")
 
-# Fichiers obligatoires pour charger le modèle XTTS
+# Fichiers obligatoires pour charger le modèle XTTS (fine-tuné)
 _REQUIRED_XTTS_FILES = [
     "config.json",
     "model.pth",
@@ -273,6 +278,7 @@ _groq_client = None
 _llm = None
 _vectorstore = None
 _xtts_model = None
+_xtts_zeroshot_model = None   # modèle XTTS v2 officiel (zero-shot voice cloning)
 _xtts_lock = threading.Lock()
 
 
@@ -1110,6 +1116,120 @@ def _synthesize_xtts(text: str, out_path: str) -> None:
     )
 
 
+
+# ============================================================
+# XTTS v2 ZERO-SHOT  (voice cloning sans entraînement)
+# ============================================================
+
+def load_xtts_zeroshot():
+    """
+    Charge le modèle XTTS v2 OFFICIEL de Coqui (téléchargement auto
+    la première fois via TTS.api.TTS).
+
+    Aucun entraînement requis : le modèle clone la voix en temps réel
+    à partir de speaker_reference.wav (6-30 secondes d'audio).
+    """
+    global _xtts_zeroshot_model
+
+    if _xtts_zeroshot_model is not None:
+        return _xtts_zeroshot_model
+
+    with _xtts_lock:
+        if _xtts_zeroshot_model is not None:
+            return _xtts_zeroshot_model
+
+        try:
+            from TTS.api import TTS as CoquiTTS
+        except ImportError:
+            raise RuntimeError(
+                "[ZeroShot] Coqui TTS non installé. "
+                "Lancez : pip install TTS"
+            )
+
+        print("[ZeroShot] Téléchargement/chargement du modèle XTTS v2 officiel…")
+        print("[ZeroShot] (La première fois, cela peut prendre quelques minutes)")
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"[ZeroShot] Dispositif : {device.upper()}")
+
+        model = CoquiTTS("tts_models/multilingual/multi-dataset/xtts_v2").to(device)
+
+        _xtts_zeroshot_model = model
+        print("[ZeroShot] ✓ Modèle XTTS v2 officiel prêt.")
+
+    return _xtts_zeroshot_model
+
+
+def _synthesize_zeroshot(text: str, out_path: str) -> None:
+    """
+    Synthèse vocale zero-shot avec XTTS v2 officiel.
+
+    Clone la voix de speaker_reference.wav sans aucun fine-tuning.
+    Les textes longs sont automatiquement découpés en morceaux et
+    fusionnés dans un seul WAV final.
+    """
+    model = load_xtts_zeroshot()
+
+    if not os.path.isfile(XTTS_SPEAKER_WAV):
+        raise FileNotFoundError(
+            f"[ZeroShot] speaker_reference.wav introuvable : {XTTS_SPEAKER_WAV}"
+        )
+
+    chunks = _split_tts_text(text, max_chars=140)
+
+    if not chunks:
+        raise ValueError("[ZeroShot] Aucun texte à synthétiser.")
+
+    print(f"[ZeroShot] {len(chunks)} morceau(x) à synthétiser.")
+
+    audio_parts = []
+
+    for idx, chunk in enumerate(chunks, start=1):
+        print(f"[ZeroShot] Morceau {idx}/{len(chunks)} → {len(chunk)} caractères")
+
+        # Fichier temporaire pour ce morceau
+        tmp_path = out_path.replace(".wav", f"_part{idx:03d}.wav")
+
+        model.tts_to_file(
+            text=chunk,
+            speaker_wav=XTTS_SPEAKER_WAV,
+            language="ar",
+            file_path=tmp_path,
+        )
+
+        # Lire l'audio produit et l'accumuler
+        import soundfile as sf_local
+        data, sr = sf_local.read(tmp_path)
+        audio_parts.append((data, sr))
+
+        # Supprimer le fichier temporaire
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+        print(f"[ZeroShot] ✓ Morceau {idx}/{len(chunks)} terminé.")
+
+    if not audio_parts:
+        raise RuntimeError("[ZeroShot] Aucun audio généré.")
+
+    # Fusion des morceaux avec 150ms de silence entre eux
+    sample_rate = audio_parts[0][1]
+    silence = np.zeros(int(sample_rate * 0.15), dtype=np.float32)
+
+    merged = []
+    for i, (data, _) in enumerate(audio_parts):
+        merged.append(np.asarray(data, dtype=np.float32).squeeze())
+        if i < len(audio_parts) - 1:
+            merged.append(silence)
+
+    final_audio = np.concatenate(merged)
+    sf.write(out_path, final_audio, sample_rate)
+
+    print(f"[ZeroShot] ✓ Audio final : {out_path}")
+    print(f"[ZeroShot] ✓ Durée : {len(final_audio) / sample_rate:.2f}s")
+
+
 # ============================================================
 # ELEVENLABS TTS  (opt-in uniquement si TTS_BACKEND=elevenlabs)
 # ============================================================
@@ -1151,12 +1271,10 @@ async def synthesize_speech(text: str) -> str:
     """
     Synthétise la réponse textuelle en audio.
 
-    Backend défini par TTS_BACKEND :
-      - xtts       → modèle XTTS local
+    Backend défini par TTS_BACKEND dans .env :
+      - xtts       → modèle XTTS local fine-tuné (models/xtts_darija/model.pth)
+      - zeroshot   → XTTS v2 officiel Coqui, voice cloning sans entraînement
       - elevenlabs → API ElevenLabs
-
-    Pour XTTS, les textes longs sont automatiquement
-    découpés avant la synthèse.
     """
 
     _ensure_event_loop_policy()
@@ -1184,15 +1302,10 @@ async def synthesize_speech(text: str) -> str:
     # 2. Choix du backend
     # ---------------------------------------------------------
 
-    use_xtts = (
-        TTS_BACKEND.lower() == "xtts"
-    )
+    backend = TTS_BACKEND.lower().strip()
 
-    ext = (
-        ".wav"
-        if use_xtts
-        else ".mp3"
-    )
+    # Backends WAV (local) vs MP3 (API)
+    ext = ".mp3" if backend == "elevenlabs" else ".wav"
 
     # ---------------------------------------------------------
     # 3. Fichier temporaire
@@ -1211,21 +1324,34 @@ async def synthesize_speech(text: str) -> str:
 
     try:
 
-        if use_xtts:
-
+        if backend == "xtts":
             print(
-                f"[TTS] Texte final : "
+                f"[TTS] Backend : XTTS local fine-tuné | "
                 f"{len(spoken)} caractères"
             )
-
             await asyncio.to_thread(
                 _synthesize_xtts,
                 spoken,
                 temp_audio_path
             )
 
-        else:
+        elif backend == "zeroshot":
+            print(
+                f"[TTS] Backend : XTTS v2 zero-shot (voice cloning) | "
+                f"{len(spoken)} caractères"
+            )
+            await asyncio.to_thread(
+                _synthesize_zeroshot,
+                spoken,
+                temp_audio_path
+            )
 
+        else:
+            # Fallback elevenlabs (ou tout autre backend inconnu)
+            print(
+                f"[TTS] Backend : ElevenLabs | "
+                f"{len(spoken)} caractères"
+            )
             await asyncio.to_thread(
                 _fetch_elevenlabs,
                 spoken,
